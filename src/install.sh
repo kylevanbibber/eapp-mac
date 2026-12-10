@@ -40,7 +40,7 @@ APPDIR="${EAPP_APPDIR:-/Applications/eApp.app}"
 ENGINE_URL=""; TEMPLATE_URL=""; DOTNET40_URL=""; DOTNET48_URL=""
 # Version of this installer: the one place to change it. build.sh reads it; the installed eApp
 # shows it (Finder > Get Info on eApp) and keeps it in $EAPP_HOME/version.
-EAPP_MAC_VERSION="1.8"
+EAPP_MAC_VERSION="1.9"
 EAPP_MAC_TAG="v$EAPP_MAC_VERSION"   # GitHub release tag for this version
 # What the Mac had before this run (empty on a new Mac). Read before anything is rewritten.
 PREV_VERSION=$(head -1 "$EAPP_HOME/version" 2>/dev/null)
