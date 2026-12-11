@@ -115,7 +115,8 @@ eApp for Mac is included with Tally. Subscribe or renew at callwithtally.com, th
 
 # ---- form-page trace (Tally turns it on per user; see services/eappMacTrace.js in tally) ----
 # The add-in inside eApp writes trace files only while trace.on exists in its folder. The launcher sets
-# or clears that file from the subscription check, and uploads finished files (trace-*.ready).
+# or clears that file from the subscription check, uploads finished files (trace-*.ready), and every
+# 30 s sends the file eApp is writing now (trace.log) when it changed, so an admin can watch live.
 # The files hold control names, numbers and event names only, never field values.
 gate_addin_dir() {   # the add-in's folder in eApp's environment (created if eApp never ran)
   local d u
@@ -148,17 +149,33 @@ gate_trace_upload() {   # send each finished trace file; delete it when Tally ha
   done
   return 0
 }
+gate_trace_live() {   # the file eApp is writing now, when it changed (Tally keeps one live copy per Mac)
+  local d tok f h code; d=$(gate_addin_dir) || return 0; f="$d/trace.log"
+  [ -s "$f" ] || return 0
+  h=$(md5 -q "$f" 2>/dev/null); [ -n "$h" ] && [ "$h" = "$GATE_TRACE_LIVE_MD5" ] && return 0
+  tok=$(gate_token_get); [ -n "$tok" ] || return 0
+  gate_device_headers
+  code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -X POST "${GATE_DEV_HDRS[@]}" -H "Authorization: Bearer $tok" \
+           -H 'Content-Type: text/plain; charset=utf-8' --data-binary @"$f" "$TALLY_API/api/eapp-mac/trace?live=1" 2>/dev/null)
+  case "$code" in 200) GATE_TRACE_LIVE_MD5="$h";; 403) rm -f "$d/trace.on";; esac
+  return 0
+}
+gate_eapp_running() { pgrep -if 'eappmain\.exe|eapp\.exe' >/dev/null 2>&1; }
 gate_trace_session() {   # right before eApp starts: upload old files, then keep uploading while eApp runs
   local d; d=$(gate_addin_dir) || return 0
   # A trace.log left by an eApp that did not close normally is finished too.
-  pgrep -f 'EappMain\.exe' >/dev/null 2>&1 || { [ -s "$d/trace.log" ] && mv -f "$d/trace.log" "$d/trace-$(date +%Y%m%d-%H%M%S)-left.ready"; }
+  gate_eapp_running || { [ -s "$d/trace.log" ] && mv -f "$d/trace.log" "$d/trace-$(date +%Y%m%d-%H%M%S)-left.ready"; }
   [ -f "$d/trace.on" ] || ls "$d"/trace-*.ready >/dev/null 2>&1 || return 0
   ( gate_trace_upload
-    i=0; while [ $i -lt 30 ] && ! pgrep -f 'EappMain\.exe' >/dev/null 2>&1; do sleep 10; i=$((i+1)); done
-    while pgrep -f 'EappMain\.exe' >/dev/null 2>&1; do sleep 120; gate_trace_upload; done
-    sleep 20
+    # eApp = its sign-in program (eAPP.exe) or the main program (EappMain.exe). eAPP.exe starts EappMain
+    # briefly before the AIL sign-in, so wait up to 10 minutes and stop only after 90 s with neither.
+    i=0; while [ $i -lt 60 ] && ! gate_eapp_running; do sleep 10; i=$((i+1)); done
+    gone=0; n=0; while [ $gone -lt 3 ]; do
+      sleep 30; if gate_eapp_running; then gone=0; else gone=$((gone+1)); fi
+      gate_trace_live; n=$((n+1)); [ $((n % 4)) -eq 0 ] && gate_trace_upload
+    done
     # eApp is gone. If it was killed, its last trace.log was never closed: it is finished now.
-    pgrep -f 'EappMain\.exe' >/dev/null 2>&1 || { [ -s "$d/trace.log" ] && mv -f "$d/trace.log" "$d/trace-$(date +%Y%m%d-%H%M%S)-end.ready"; }
+    gate_eapp_running || { [ -s "$d/trace.log" ] && mv -f "$d/trace.log" "$d/trace-$(date +%Y%m%d-%H%M%S)-end.ready"; }
     gate_trace_upload ) >/dev/null 2>&1 &
   return 0
 }
