@@ -14,6 +14,13 @@ ID="Developer ID Application: Kyle VanBibber (B8MFVFT62V)"
 APP="$DIST/$APPNAME.app"
 rm -rf "$DIST"; mkdir -p "$DIST"
 bash -n "$SRC/install.sh"
+# The installer checks each add-in file against a SHA-256 in install.sh. A file that does not match is
+# deleted on the user's Mac and eApp runs with no form fix, so refuse to build when they differ.
+for f in bin/AtlasEappAddin.dll bin/0Harmony.dll fonts/atlas-toolbar-icons.ttf; do
+  want=$(grep -oE "\"$(basename "$f"):[0-9a-f]{64}" "$SRC/install.sh" | head -1 | cut -d: -f2)
+  have=$(shasum -a 256 "$f" | cut -c1-64)
+  [ "$want" = "$have" ] || { echo "$f: SHA-256 $have does not match $SRC/install.sh ($want)"; exit 1; }
+done
 osacompile -o "$APP" "$SRC/installer.applescript"
 cp "$SRC/install.sh" "$APP/Contents/Resources/install.sh"; chmod 755 "$APP/Contents/Resources/install.sh"
 cp "$SRC/READ ME FIRST.txt" "$APP/Contents/Resources/"

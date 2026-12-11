@@ -614,7 +614,7 @@ FIX_RES="$(cd "$(dirname "$0")" && pwd)"
 fix_sha() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
 mkdir -p "$EAPP_HOME/addin"
 FIX_OK=1
-for pair in "AtlasEappAddin.dll:f339c2c01860bcb6013037cc3af85e8db420e3cf793e803bff585ba061051946" "0Harmony.dll:25127555b69333b39a4ef279bc3f1e3c21b07e5b71775a8fe67aed51111d56a1" "atlas-toolbar-icons.ttf:1046289c8e46374ab4fa29d806e92fd99884ede72791a88c181b6d703c5c51fa"; do
+for pair in "AtlasEappAddin.dll:76b3e0189ea10211b37175270f6b13d66e7fbde8d43e4b1b7130878918178fa9" "0Harmony.dll:25127555b69333b39a4ef279bc3f1e3c21b07e5b71775a8fe67aed51111d56a1" "atlas-toolbar-icons.ttf:1046289c8e46374ab4fa29d806e92fd99884ede72791a88c181b6d703c5c51fa"; do
   f="${pair%%:*}"; want="${pair##*:}"
   if [ "$(fix_sha "$EAPP_HOME/addin/$f")" != "$want" ]; then
     if [ "$(fix_sha "$FIX_RES/$f")" = "$want" ]; then cp -f "$FIX_RES/$f" "$EAPP_HOME/addin/$f"
