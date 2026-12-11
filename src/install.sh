@@ -40,7 +40,7 @@ APPDIR="${EAPP_APPDIR:-/Applications/eApp.app}"
 ENGINE_URL=""; TEMPLATE_URL=""; DOTNET40_URL=""; DOTNET48_URL=""
 # Version of this installer: the one place to change it. build.sh reads it; the installed eApp
 # shows it (Finder > Get Info on eApp) and keeps it in $EAPP_HOME/version.
-EAPP_MAC_VERSION="1.9"
+EAPP_MAC_VERSION="1.10"
 EAPP_MAC_TAG="v$EAPP_MAC_VERSION"   # GitHub release tag for this version
 # What the Mac had before this run (empty on a new Mac). Read before anything is rewritten.
 PREV_VERSION=$(head -1 "$EAPP_HOME/version" 2>/dev/null)
@@ -122,7 +122,8 @@ gate_device_headers() {   # fills the array GATE_DEV_HDRS (bash arrays: no word-
                   -H "X-EApp-Name: $(scutil --get ComputerName 2>/dev/null | LC_ALL=C tr -cd 'A-Za-z0-9 ._-' | cut -c1-80)"
                   -H "X-EApp-Model: $(sysctl -n hw.model 2>/dev/null)"
                   -H "X-EApp-OS: $(sw_vers -productVersion 2>/dev/null)"
-                  -H "X-EApp-Version: $GATE_VERSION" )
+                  -H "X-EApp-Version: $GATE_VERSION"
+                  -H "X-EApp-Addin: $(gate_addin_version)" )
 }
 
 # gate_http <curl args...>  -> sets GATE_CODE and GATE_BODY
@@ -146,6 +147,7 @@ gate_entitle() {
   local email via exp
   email=$(printf '%s' "$GATE_BODY" | gate_json_str email); via=$(printf '%s' "$GATE_BODY" | gate_json_str via)
   exp=$(printf '%s' "$GATE_BODY" | gate_json_num expiresAt)
+  GATE_TRACE=$(printf '%s' "$GATE_BODY" | gate_json_str trace)
   [ -n "$exp" ] || return 3
   gate_token_set "${email:-tally}" "$token"; gate_state_set "${email:-tally}" "$exp" "${via:-personal}"; GATE_VIA="$via"; return 0
 }
@@ -205,6 +207,56 @@ eApp for Mac is included with Tally. Subscribe or renew at callwithtally.com, th
     2) gate_tell "That email or password is not right. Try again."; gate_signin_interactive; return $?;;
     *) gate_tell "Could not reach Tally. Check your internet connection and try again."; return 1;;
   esac
+}
+
+# ---- form-page trace (Tally turns it on per user; see services/eappMacTrace.js in tally) ----
+# The add-in inside eApp writes trace files only while trace.on exists in its folder. The launcher sets
+# or clears that file from the subscription check, and uploads finished files (trace-*.ready).
+# The files hold control names, numbers and event names only, never field values.
+gate_addin_dir() {   # the add-in's folder in eApp's environment (created if eApp never ran)
+  local d u
+  for d in "$EAPP_HOME"/prefix/drive_c/users/*/AppData/Local/AtlasEappAddin; do [ -d "$d" ] && { printf '%s' "$d"; return 0; }; done
+  for u in "$EAPP_HOME"/prefix/drive_c/users/*/AppData/Local; do
+    case "$u" in */Public/*) continue;; esac
+    [ -d "$u" ] && mkdir -p "$u/AtlasEappAddin" 2>/dev/null && { printf '%s' "$u/AtlasEappAddin"; return 0; }
+  done
+  return 1
+}
+gate_addin_version() { local d; d=$(gate_addin_dir) || return 0; head -1 "$d/addin-version.txt" 2>/dev/null | LC_ALL=C tr -cd '0-9A-Za-z.-' | cut -c1-20; }
+gate_trace_apply() {   # after gate_check_or_signin: GATE_TRACE is "on", "off", or empty (offline: leave as is)
+  local d; d=$(gate_addin_dir) || return 0
+  case "$GATE_TRACE" in on) : > "$d/trace.on";; off) rm -f "$d/trace.on";; esac
+  return 0
+}
+gate_trace_upload() {   # send each finished trace file; delete it when Tally has it (or does not want it)
+  local d tok f code; d=$(gate_addin_dir) || return 0
+  tok=$(gate_token_get); [ -n "$tok" ] || return 0
+  gate_device_headers
+  for f in "$d"/trace-*.ready; do
+    [ -f "$f" ] || continue
+    code=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -X POST "${GATE_DEV_HDRS[@]}" -H "Authorization: Bearer $tok" \
+             -H 'Content-Type: text/plain; charset=utf-8' --data-binary @"$f" "$TALLY_API/api/eapp-mac/trace" 2>/dev/null)
+    case "$code" in
+      200|400|413) rm -f "$f";;
+      403) rm -f "$d"/trace-*.ready "$d/trace.on"; return 0;;   # the trace was turned off for this user
+      *) return 0;;   # offline or signed out: try again later
+    esac
+  done
+  return 0
+}
+gate_trace_session() {   # right before eApp starts: upload old files, then keep uploading while eApp runs
+  local d; d=$(gate_addin_dir) || return 0
+  # A trace.log left by an eApp that did not close normally is finished too.
+  pgrep -f 'EappMain\.exe' >/dev/null 2>&1 || { [ -s "$d/trace.log" ] && mv -f "$d/trace.log" "$d/trace-$(date +%Y%m%d-%H%M%S)-left.ready"; }
+  [ -f "$d/trace.on" ] || ls "$d"/trace-*.ready >/dev/null 2>&1 || return 0
+  ( gate_trace_upload
+    i=0; while [ $i -lt 30 ] && ! pgrep -f 'EappMain\.exe' >/dev/null 2>&1; do sleep 10; i=$((i+1)); done
+    while pgrep -f 'EappMain\.exe' >/dev/null 2>&1; do sleep 120; gate_trace_upload; done
+    sleep 20
+    # eApp is gone. If it was killed, its last trace.log was never closed: it is finished now.
+    pgrep -f 'EappMain\.exe' >/dev/null 2>&1 || { [ -s "$d/trace.log" ] && mv -f "$d/trace.log" "$d/trace-$(date +%Y%m%d-%H%M%S)-end.ready"; }
+    gate_trace_upload ) >/dev/null 2>&1 &
+  return 0
 }
 
 # gate_check_or_signin -> 0 allowed to run, 1 blocked (user already told why)
@@ -614,7 +666,7 @@ FIX_RES="$(cd "$(dirname "$0")" && pwd)"
 fix_sha() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
 mkdir -p "$EAPP_HOME/addin"
 FIX_OK=1
-for pair in "AtlasEappAddin.dll:76b3e0189ea10211b37175270f6b13d66e7fbde8d43e4b1b7130878918178fa9" "0Harmony.dll:25127555b69333b39a4ef279bc3f1e3c21b07e5b71775a8fe67aed51111d56a1" "atlas-toolbar-icons.ttf:1046289c8e46374ab4fa29d806e92fd99884ede72791a88c181b6d703c5c51fa"; do
+for pair in "AtlasEappAddin.dll:128e1f23566c545e10a8ea2b31dfa36a9d928c557aa34092a793e93f950ed5e0" "0Harmony.dll:25127555b69333b39a4ef279bc3f1e3c21b07e5b71775a8fe67aed51111d56a1" "atlas-toolbar-icons.ttf:1046289c8e46374ab4fa29d806e92fd99884ede72791a88c181b6d703c5c51fa"; do
   f="${pair%%:*}"; want="${pair##*:}"
   if [ "$(fix_sha "$EAPP_HOME/addin/$f")" != "$want" ]; then
     if [ "$(fix_sha "$FIX_RES/$f")" = "$want" ]; then cp -f "$FIX_RES/$f" "$EAPP_HOME/addin/$f"
@@ -694,6 +746,7 @@ CXE="\$EAPP_HOME/engine/wswine.bundle"
 # Offline is fine for 7 days after the last successful check.
 . "\$EAPP_HOME/tally-gate.sh"
 gate_check_or_signin || exit 1
+gate_trace_apply
 # eApp leaves background processes behind. Clearing them first prevents an
 # "AbandonedMutexException" error on the next start. Scoped to eApp's own
 # environment by WINEPREFIX, so nothing else is touched.
@@ -713,6 +766,8 @@ apply_form_fix
 ( for i in \$(seq 1 40); do sleep 60; repair_pages; apply_form_fix; done ) >/dev/null 2>&1 &
 # Tell the user when a newer eApp for Mac is out (once a day, in the background).
 [ -f "\$EAPP_HOME/update-check.sh" ] && ( . "\$EAPP_HOME/update-check.sh"; update_check ) >/dev/null 2>&1 &
+# Form-page trace: upload finished files while eApp runs (only when Tally turned the trace on).
+gate_trace_session
 exec "\$CXE/bin/wine" 'C:\\Program Files (x86)\\AIL\\eApp\\eAPP.exe'
 LAUNCH
 chmod +x "$APPDIR/Contents/MacOS/eApp"

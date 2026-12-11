@@ -42,7 +42,7 @@ DOTNET40_URL="http://download.microsoft.com/download/9/5/A/95A9616B-7A37-4AF6-BC
 DOTNET48_URL="https://download.visualstudio.microsoft.com/download/pr/7afca223-55d2-470a-8edc-6a1739ae3252/abd170b4b0ec15ad0222a809b761a036/ndp48-x86-x64-allos-enu.exe"
 # Version of this installer: the one place to change it. build.sh reads it; the installed eApp
 # shows it (Finder > Get Info on eApp) and keeps it in $EAPP_HOME/version.
-EAPP_MAC_VERSION="1.8"
+EAPP_MAC_VERSION="1.9"
 EAPP_MAC_TAG="v$EAPP_MAC_VERSION-open"   # GitHub release tag for this version
 # What the Mac had before this run (empty on a new Mac). Read before anything is rewritten.
 PREV_VERSION=$(head -1 "$EAPP_HOME/version" 2>/dev/null)
@@ -469,7 +469,7 @@ FIX_RES="$(cd "$(dirname "$0")" && pwd)"
 fix_sha() { shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1; }
 mkdir -p "$EAPP_HOME/addin"
 FIX_OK=1
-for pair in "AtlasEappAddin.dll:76b3e0189ea10211b37175270f6b13d66e7fbde8d43e4b1b7130878918178fa9" "0Harmony.dll:25127555b69333b39a4ef279bc3f1e3c21b07e5b71775a8fe67aed51111d56a1" "atlas-toolbar-icons.ttf:1046289c8e46374ab4fa29d806e92fd99884ede72791a88c181b6d703c5c51fa"; do
+for pair in "AtlasEappAddin.dll:128e1f23566c545e10a8ea2b31dfa36a9d928c557aa34092a793e93f950ed5e0" "0Harmony.dll:25127555b69333b39a4ef279bc3f1e3c21b07e5b71775a8fe67aed51111d56a1" "atlas-toolbar-icons.ttf:1046289c8e46374ab4fa29d806e92fd99884ede72791a88c181b6d703c5c51fa"; do
   f="${pair%%:*}"; want="${pair##*:}"
   if [ "$(fix_sha "$EAPP_HOME/addin/$f")" != "$want" ]; then
     if [ "$(fix_sha "$FIX_RES/$f")" = "$want" ]; then cp -f "$FIX_RES/$f" "$EAPP_HOME/addin/$f"
