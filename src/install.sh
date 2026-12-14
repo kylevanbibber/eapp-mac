@@ -40,7 +40,7 @@ APPDIR="${EAPP_APPDIR:-/Applications/eApp.app}"
 ENGINE_URL=""; TEMPLATE_URL=""; DOTNET40_URL=""; DOTNET48_URL=""
 # Version of this installer: the one place to change it. build.sh reads it; the installed eApp
 # shows it (Finder > Get Info on eApp) and keeps it in $EAPP_HOME/version.
-EAPP_MAC_VERSION="1.12"
+EAPP_MAC_VERSION="1.13"
 EAPP_MAC_TAG="v$EAPP_MAC_VERSION"   # GitHub release tag for this version
 # What the Mac had before this run (empty on a new Mac). Read before anything is rewritten.
 PREV_VERSION=$(head -1 "$EAPP_HOME/version" 2>/dev/null)
@@ -64,8 +64,15 @@ stop_engine() { "$WINESERVER" -k >> "$LOG" 2>&1; sleep 2; }
 fetch() { # url dest label
   [ -s "$2" ] && return 0
   say "    Downloading $3"
-  curl -fL --retry 3 --progress-bar -o "$2.part" "$1" || die "The download failed. Check your internet connection and run this again."
-  mv "$2.part" "$2"
+  local code
+  code=$(curl -fL --retry 3 --progress-bar -w '%{http_code}' -o "$2.part" "$1") && { mv "$2.part" "$2"; return 0; }
+  rm -f "$2.part"
+  echo "download failed: $1 -> HTTP ${code:-none}" >> "$LOG"
+  # 000 = no answer at all (offline, DNS, TLS). Any other code = the server answered, so it is not the network.
+  case "${code:-000}" in
+    000) die "The download failed. Check your internet connection and run this again." ;;
+    *)   die "The download of $3 failed: the server answered with error $code. This is not your internet connection. Send the file below to your administrator." ;;
+  esac
 }
 mscoree_size() { stat -f%z "$C/windows/system32/mscoree.dll" 2>/dev/null || echo 0; }
 dotnet_size()  { du -sm "$C/windows/Microsoft.NET" 2>/dev/null | awk '{print $1+0}'; }
@@ -320,7 +327,9 @@ echo "installer version $EAPP_MAC_VERSION, this Mac had ${PREV_VERSION:-none}" >
 # ------------------------------------------------------------------ 1. Mac
 step "Step 1 of 9  Checking this Mac"
 MACOS=$(sw_vers -productVersion)
-case "$MACOS" in 1[2-9].*|2[0-9].*) ok "macOS $MACOS" ;; *) die "eApp needs macOS 12 or newer. This Mac has macOS $MACOS." ;; esac
+# The engine's GnuTLS, FreeType and other libraries are built for macOS 14. On 13 they do not load:
+# eApp then has no HTTPS (AIL sign-in says there is no connection) and no fonts.
+case "$MACOS" in 1[4-9].*|2[0-9].*) ok "macOS $MACOS" ;; *) die "eApp for Mac needs macOS 14 (Sonoma) or newer. This Mac has macOS $MACOS. Update macOS in System Settings > General > Software Update, then run this again." ;; esac
 if [ "$(uname -m)" = "arm64" ]; then
   ok "Apple Silicon Mac"
   if /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then ok "Rosetta 2 is installed"

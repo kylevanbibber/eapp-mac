@@ -15,7 +15,7 @@ You do not need to buy anything.
 
 WHAT YOU NEED
 -------------
-1. A Mac with macOS 12 or newer.
+1. A Mac with macOS 14 (Sonoma) or newer.
 2. About 20 GB of free disk space.
 3. An internet connection.
 4. An active Tally subscription. The installer asks

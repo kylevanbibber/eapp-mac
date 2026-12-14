@@ -36,13 +36,14 @@ CACHE="$HOME/Library/Caches/eApp-Mac-Setup"
 LOG="$HOME/Library/Logs/eApp-Mac-Setup.log"
 APPDIR="${EAPP_APPDIR:-/Applications/eApp.app}"
 
-ENGINE_URL="https://github.com/Sikarugir-App/Engines/releases/download/v1.0/WS12WineCX24.0.7_7.tar.xz"
-TEMPLATE_URL="https://github.com/Sikarugir-App/Template/releases/download/v1.0/Template-1.0.12.tar.xz"
+# Our own copies (release deps-v1): the Sikarugir Template v1.0 release dropped 1.0.12 on 2026-12-14.
+ENGINE_URL="https://github.com/kylevanbibber/eapp-mac/releases/download/deps-v1/WS12WineCX24.0.7_7.tar.xz"
+TEMPLATE_URL="https://github.com/kylevanbibber/eapp-mac/releases/download/deps-v1/Template-1.0.12-eappmac.tar.xz"
 DOTNET40_URL="http://download.microsoft.com/download/9/5/A/95A9616B-7A37-4AF6-BC36-D6EA96C8DAAE/dotNetFx40_Full_x86_x64.exe"
 DOTNET48_URL="https://download.visualstudio.microsoft.com/download/pr/7afca223-55d2-470a-8edc-6a1739ae3252/abd170b4b0ec15ad0222a809b761a036/ndp48-x86-x64-allos-enu.exe"
 # Version of this installer: the one place to change it. build.sh reads it; the installed eApp
 # shows it (Finder > Get Info on eApp) and keeps it in $EAPP_HOME/version.
-EAPP_MAC_VERSION="1.9"
+EAPP_MAC_VERSION="1.10"
 EAPP_MAC_TAG="v$EAPP_MAC_VERSION-open"   # GitHub release tag for this version
 # What the Mac had before this run (empty on a new Mac). Read before anything is rewritten.
 PREV_VERSION=$(head -1 "$EAPP_HOME/version" 2>/dev/null)
@@ -64,8 +65,15 @@ stop_engine() { "$WINESERVER" -k >> "$LOG" 2>&1; sleep 2; }
 fetch() { # url dest label
   [ -s "$2" ] && return 0
   say "    Downloading $3"
-  curl -fL --retry 3 --progress-bar -o "$2.part" "$1" || die "The download failed. Check your internet connection and run this again."
-  mv "$2.part" "$2"
+  local code
+  code=$(curl -fL --retry 3 --progress-bar -w '%{http_code}' -o "$2.part" "$1") && { mv "$2.part" "$2"; return 0; }
+  rm -f "$2.part"
+  echo "download failed: $1 -> HTTP ${code:-none}" >> "$LOG"
+  # 000 = no answer at all (offline, DNS, TLS). Any other code = the server answered, so it is not the network.
+  case "${code:-000}" in
+    000) die "The download failed. Check your internet connection and run this again." ;;
+    *)   die "The download of $3 failed: the server answered with error $code. This is not your internet connection. Send the file below to your administrator." ;;
+  esac
 }
 mscoree_size() { stat -f%z "$C/windows/system32/mscoree.dll" 2>/dev/null || echo 0; }
 dotnet_size()  { du -sm "$C/windows/Microsoft.NET" 2>/dev/null | awk '{print $1+0}'; }
@@ -111,7 +119,9 @@ echo "installer version $EAPP_MAC_VERSION, this Mac had ${PREV_VERSION:-none}" >
 # ------------------------------------------------------------------ 1. Mac
 step "Step 1 of 8  Checking this Mac"
 MACOS=$(sw_vers -productVersion)
-case "$MACOS" in 1[2-9].*|2[0-9].*) ok "macOS $MACOS" ;; *) die "eApp needs macOS 12 or newer. This Mac has macOS $MACOS." ;; esac
+# The engine's GnuTLS, FreeType and other libraries are built for macOS 14. On 13 they do not load:
+# eApp then has no HTTPS (AIL sign-in says there is no connection) and no fonts.
+case "$MACOS" in 1[4-9].*|2[0-9].*) ok "macOS $MACOS" ;; *) die "eApp for Mac needs macOS 14 (Sonoma) or newer. This Mac has macOS $MACOS. Update macOS in System Settings > General > Software Update, then run this again." ;; esac
 if [ "$(uname -m)" = "arm64" ]; then
   ok "Apple Silicon Mac"
   if /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then ok "Rosetta 2 is installed"

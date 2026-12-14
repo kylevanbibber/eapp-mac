@@ -16,7 +16,7 @@ The first time you sign in to eApp, it downloads a 3 GB update and reopens itsel
 
 ## Requirements
 
-- macOS 12 or newer, Apple Silicon or Intel
+- macOS 14 (Sonoma) or newer, Apple Silicon or Intel
 - About 20 GB of free disk space
 - An active Tally subscription (your own, or your team's)
 - Internet during install and for the first eApp sign-in. After that, eApp works offline for up to 7 days at a time.
