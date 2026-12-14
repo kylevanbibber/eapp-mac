@@ -40,7 +40,7 @@ APPDIR="${EAPP_APPDIR:-/Applications/eApp.app}"
 ENGINE_URL=""; TEMPLATE_URL=""; DOTNET40_URL=""; DOTNET48_URL=""
 # Version of this installer: the one place to change it. build.sh reads it; the installed eApp
 # shows it (Finder > Get Info on eApp) and keeps it in $EAPP_HOME/version.
-EAPP_MAC_VERSION="1.11"
+EAPP_MAC_VERSION="1.12"
 EAPP_MAC_TAG="v$EAPP_MAC_VERSION"   # GitHub release tag for this version
 # What the Mac had before this run (empty on a new Mac). Read before anything is rewritten.
 PREV_VERSION=$(head -1 "$EAPP_HOME/version" 2>/dev/null)
@@ -106,6 +106,10 @@ gate_dialog_text()   { osascript -e 'on run argv' -e 'tell application "System E
 gate_dialog_secret() { osascript -e 'on run argv' -e 'tell application "System Events"' -e 'activate' -e 'set r to display dialog (item 1 of argv) default answer "" with hidden answer with title "eApp for Mac" buttons {"Cancel", "OK"} default button "OK"' -e 'return text returned of r' -e 'end tell' -e 'end run' "$1" 2>/dev/null; }
 gate_tell()          { osascript -e 'on run argv' -e 'tell application "System Events"' -e 'activate' -e 'display dialog (item 1 of argv) with title "eApp for Mac" buttons {"OK"} default button "OK"' -e 'end tell' -e 'end run' "$1" >/dev/null 2>&1; }
 
+GATE_REASON=""
+GATE_NOBETA_MSG="eApp for Mac is in beta and is not turned on for this Tally account yet.
+
+Ask Tally support to add you to the eApp for Mac beta, then try again."
 gate_json_str() { sed -nE "s/.*\"$1\" *: *\"([^\"]*)\".*/\1/p" | head -1; }
 gate_json_num() { sed -nE "s/.*\"$1\" *: *([0-9]+).*/\1/p" | head -1; }
 gate_json_esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
@@ -137,6 +141,7 @@ gate_http() {
 gate_entitle() {
   local token="$1"; gate_device_headers
   gate_http "${GATE_DEV_HDRS[@]}" -H "Authorization: Bearer $token" "$TALLY_API/api/eapp-mac/entitlement"
+  GATE_REASON=$(printf '%s' "$GATE_BODY" | gate_json_str reason)
   case "$GATE_CODE" in
     000) return 3;;
     401) return 2;;
@@ -179,10 +184,12 @@ gate_within_grace() {
   [ -n "$exp" ] && [ "$(date +%s)" -lt "$exp" ]
 }
 
-# gate_downloads -> exports DL_ENGINE DL_TEMPLATE DL_DOTNET40 DL_DOTNET48 (short-lived links); 0 ok, else fail
+# gate_downloads -> exports DL_ENGINE DL_TEMPLATE DL_DOTNET40 DL_DOTNET48 (short-lived links); 0 ok, 2 refused (403), 1 other fail
 gate_downloads() {
   local token; token=$(gate_token_get); [ -n "$token" ] || return 1
   gate_http -H "Authorization: Bearer $token" "$TALLY_API/api/eapp-mac/downloads"
+  GATE_REASON=$(printf '%s' "$GATE_BODY" | gate_json_str reason)
+  [ "$GATE_CODE" = "403" ] && return 2
   [ "$GATE_CODE" = "200" ] || return 1
   DL_ENGINE=$(printf '%s' "$GATE_BODY" | gate_json_str engine); DL_TEMPLATE=$(printf '%s' "$GATE_BODY" | gate_json_str template)
   DL_DOTNET40=$(printf '%s' "$GATE_BODY" | gate_json_str dotnet40); DL_DOTNET48=$(printf '%s' "$GATE_BODY" | gate_json_str dotnet48)
@@ -201,7 +208,8 @@ Email:" "$last") || return 1
   gate_login "$email" "$pass"; rc=$?
   case $rc in
     0) return 0;;
-    1) gate_tell "This Tally account does not have an active subscription.
+    1) [ "$GATE_REASON" = "not-beta" ] && { gate_tell "$GATE_NOBETA_MSG"; return 1; }
+       gate_tell "This Tally account does not have an active subscription.
 
 eApp for Mac is included with Tally. Subscribe or renew at callwithtally.com, then try again."; return 1;;
     2) gate_tell "That email or password is not right. Try again."; gate_signin_interactive; return $?;;
@@ -281,7 +289,8 @@ gate_check_or_signin() {
   gate_recheck; local rc=$?
   case $rc in
     0) return 0;;
-    1) gate_tell "Your Tally subscription is no longer active.
+    1) [ "$GATE_REASON" = "not-beta" ] && { gate_tell "$GATE_NOBETA_MSG"; return 1; }
+       gate_tell "Your Tally subscription is no longer active.
 
 eApp for Mac is included with Tally. Renew at callwithtally.com, then open eApp again."; return 1;;
     3) gate_within_grace && return 0
@@ -336,9 +345,12 @@ say "    A sign-in window will open."
 if gate_signin_interactive; then
   ok "Signed in as $(cut -d'|' -f1 "$GATE_STATE")  (subscription: $(cut -d'|' -f3 "$GATE_STATE"))"
 else
+  [ "$GATE_REASON" = "not-beta" ] && die "eApp for Mac is not turned on for this Tally account yet. Ask Tally support to add you, then run this again."
   die "eApp for Mac needs an active Tally subscription. Subscribe or renew at callwithtally.com, then run this again."
 fi
-gate_downloads || die "Tally did not provide the download links. Run this again in a few minutes."
+gate_downloads; rc=$?
+[ $rc -eq 2 ] && die "Tally refused the downloads for this account. $( [ "$GATE_REASON" = "not-beta" ] && echo "eApp for Mac is in beta and is not turned on for this Tally account yet. Ask Tally support to add you." )"
+[ $rc -eq 0 ] || die "Tally did not provide the download links. Run this again in a few minutes."
 ENGINE_URL="$DL_ENGINE"; TEMPLATE_URL="$DL_TEMPLATE"; DOTNET40_URL="$DL_DOTNET40"; DOTNET48_URL="$DL_DOTNET48"
 ok "Download links issued"
 
@@ -451,7 +463,11 @@ step "Step 6 of 9  Installing Microsoft .NET Framework"
 if [ "$(mscoree_size)" -gt 400000 ] && [ "$(dotnet_release)" = "00080eb1" ]; then
   ok ".NET Framework 4.8 is already installed"
 else
-  gate_downloads && { DOTNET40_URL="$DL_DOTNET40"; DOTNET48_URL="$DL_DOTNET48"; }
+  # Fresh links (the step-1 links can expire during a long install). A refused account stops here with
+  # the reason; on a network error the step-1 links are tried and fetch reports the failure.
+  gate_downloads; rc=$?
+  [ $rc -eq 2 ] && die "Tally refused the downloads for this account. $( [ "$GATE_REASON" = "not-beta" ] && echo "eApp for Mac is in beta and is not turned on for this Tally account yet. Ask Tally support to add you." )"
+  [ $rc -eq 0 ] && { DOTNET40_URL="$DL_DOTNET40"; DOTNET48_URL="$DL_DOTNET48"; }
   fetch "$DOTNET40_URL" "$CACHE/dotnetfx40.exe" "Microsoft .NET 4.0 (48 MB)"
   fetch "$DOTNET48_URL" "$CACHE/ndp48.exe"      "Microsoft .NET 4.8 (69 MB)"
   ok "Installers ready"
