@@ -135,7 +135,10 @@ gate_addin_dir() {   # the add-in's folder in eApp's environment (created if eAp
   done
   return 1
 }
-gate_addin_version() { local d; d=$(gate_addin_dir) || return 0; head -1 "$d/addin-version.txt" 2>/dev/null | LC_ALL=C tr -cd '0-9A-Za-z.-' | cut -c1-20; }
+gate_addin_version() {   # the add-in eApp really loaded last session; "off" when the launcher saw eApp run without it
+  [ -f "$EAPP_HOME/formfix-off" ] && { echo off; return 0; }
+  local d; d=$(gate_addin_dir) || return 0; head -1 "$d/addin-version.txt" 2>/dev/null | LC_ALL=C tr -cd '0-9A-Za-z.-' | cut -c1-20; }
+gate_trace_log() { echo "$(date '+%m-%d %H:%M:%S') $*" >> "$EAPP_HOME/trace-upload.log" 2>/dev/null; }
 gate_trace_apply() {   # after gate_check_or_signin: GATE_TRACE is "on", "off", or empty (offline: leave as is)
   local d; d=$(gate_addin_dir) || return 0
   case "$GATE_TRACE" in on) : > "$d/trace.on";; off) rm -f "$d/trace.on";; esac
@@ -149,6 +152,7 @@ gate_trace_upload() {   # send each finished trace file; delete it when Tally ha
     [ -f "$f" ] || continue
     code=$(curl -sS --max-time 60 -o /dev/null -w '%{http_code}' -X POST "${GATE_DEV_HDRS[@]}" -H "Authorization: Bearer $tok" \
              -H 'Content-Type: text/plain; charset=utf-8' --data-binary @"$f" "$TALLY_API/api/eapp-mac/trace" 2>/dev/null)
+    gate_trace_log "upload $(basename "$f") -> ${code:-none}"
     case "$code" in
       200|400|413) rm -f "$f";;
       403) rm -f "$d"/trace-*.ready "$d/trace.on"; return 0;;   # the trace was turned off for this user
@@ -161,10 +165,11 @@ gate_trace_live() {   # the file eApp is writing now, when it changed (Tally kee
   local d tok f h code; d=$(gate_addin_dir) || return 0; f="$d/trace.log"
   [ -s "$f" ] || return 0
   h=$(md5 -q "$f" 2>/dev/null); [ -n "$h" ] && [ "$h" = "$GATE_TRACE_LIVE_MD5" ] && return 0
-  tok=$(gate_token_get); [ -n "$tok" ] || return 0
+  tok=$(gate_token_get); [ -n "$tok" ] || { gate_trace_log "live: no token"; return 0; }
   gate_device_headers
   code=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code}' -X POST "${GATE_DEV_HDRS[@]}" -H "Authorization: Bearer $tok" \
            -H 'Content-Type: text/plain; charset=utf-8' --data-binary @"$f" "$TALLY_API/api/eapp-mac/trace?live=1" 2>/dev/null)
+  gate_trace_log "live $(wc -c < "$f" | tr -d ' ') bytes -> ${code:-none}"
   case "$code" in 200) GATE_TRACE_LIVE_MD5="$h";; 403) rm -f "$d/trace.on";; esac
   return 0
 }

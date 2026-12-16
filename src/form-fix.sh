@@ -49,3 +49,52 @@ apply_form_fix() {
   fi
   return 1
 }
+
+# ------------------------------------------------------------------ session watcher
+# eApp's own updater (online sign-in) replaces EappMain.exe.config with AIL's copy, which does not name the
+# add-in, and starts eApp a few seconds later. A check once a minute missed that gap: Nour's eApp ran from
+# 12-14 to 12-15 without the add-in and its apps printed fields hundreds of units off. So the launcher runs
+# form_fix_watch in the background for the whole session:
+#   - every 2 s, put the add-in lines back if the config lost them;
+#   - 45 s after each start of eApp's main program, check that the add-in started (it rewrites
+#     addin-version.txt on every start). If it did not, tell the user to quit and reopen eApp, and leave
+#     $EAPP_HOME/formfix-off so the launcher reports the add-in as "off" to Tally on the next start.
+ff_addin_dir() { local d; for d in "$EAPP_HOME"/prefix/drive_c/users/*/AppData/Local/AtlasEappAddin; do [ -d "$d" ] && { printf '%s' "$d"; return 0; }; done; return 1; }
+ff_eapp_running() { pgrep -if 'eappmain\.exe|eapp\.exe' >/dev/null 2>&1; }
+ff_main_pid() { pgrep -if 'eappmain\.exe' 2>/dev/null | head -1; }
+ff_start_epoch() {   # start time of a process, in seconds since 1970
+  local s; s=$(LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/  */ /g; s/^ //'); [ -n "$s" ] || return 1
+  LC_ALL=C date -j -f "%a %b %d %T %Y" "$s" +%s 2>/dev/null
+}
+ff_addin_started_since() {   # 0 when the add-in wrote addin-version.txt at or after epoch $1 (10 s grace)
+  local d m; d=$(ff_addin_dir) || return 1
+  m=$(stat -f %m "$d/addin-version.txt" 2>/dev/null) || return 1
+  [ "$m" -ge $(( $1 - 10 )) ]
+}
+ff_warn_off() {
+  osascript -e 'display alert "The form page fix is off in this eApp session" message "Fields on scrolled pages can print in the wrong place on the application.\n\nQuit eApp and open it again from the eApp icon before you write or send an application. If this message comes back, run the eApp for Mac installer again." as critical buttons {"OK"} default button "OK"' >/dev/null 2>&1 &
+}
+form_fix_watch() {
+  local C="$EAPP_HOME/prefix/drive_c"
+  local CFG="$C/Program Files (x86)/AIL/eApp/EappMain.exe.config"
+  local WANT="AtlasEappAddin, Version=${FORM_FIX_VER}.0, Culture=neutral, PublicKeyToken=${FORM_FIX_TOKEN}"
+  local i=0 gone=0 pid seen="" t0=0 checked=1 now
+  while [ $i -lt 300 ] && ! ff_eapp_running; do sleep 2; i=$((i+1)); done   # eApp starting: up to 10 min
+  while [ $gone -lt 15 ]; do                                                # stop 30 s after eApp is gone
+    if [ -f "$CFG" ] && ! grep -q "$WANT" "$CFG" 2>/dev/null; then apply_form_fix; fi
+    if ff_eapp_running; then gone=0; else gone=$((gone+1)); fi
+    pid=$(ff_main_pid)
+    if [ -n "$pid" ] && [ "$pid" != "$seen" ]; then
+      seen="$pid"; t0=$(ff_start_epoch "$pid") || t0=$(date +%s); checked=""
+    fi
+    now=$(date +%s)
+    if [ -z "$checked" ] && [ -n "$seen" ] && [ $(( now - t0 )) -ge ${FF_CHECK_AFTER:-45} ]; then
+      checked=1
+      if kill -0 "$seen" 2>/dev/null; then
+        if ff_addin_started_since "$t0"; then rm -f "$EAPP_HOME/formfix-off"
+        else : > "$EAPP_HOME/formfix-off"; ff_warn_off; fi
+      fi
+    fi
+    sleep 2
+  done
+}

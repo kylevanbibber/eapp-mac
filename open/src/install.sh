@@ -43,7 +43,7 @@ DOTNET40_URL="http://download.microsoft.com/download/9/5/A/95A9616B-7A37-4AF6-BC
 DOTNET48_URL="https://download.visualstudio.microsoft.com/download/pr/7afca223-55d2-470a-8edc-6a1739ae3252/abd170b4b0ec15ad0222a809b761a036/ndp48-x86-x64-allos-enu.exe"
 # Version of this installer: the one place to change it. build.sh reads it; the installed eApp
 # shows it (Finder > Get Info on eApp) and keeps it in $EAPP_HOME/version.
-EAPP_MAC_VERSION="1.10"
+EAPP_MAC_VERSION="1.11"
 EAPP_MAC_TAG="v$EAPP_MAC_VERSION-open"   # GitHub release tag for this version
 # What the Mac had before this run (empty on a new Mac). Read before anything is rewritten.
 PREV_VERSION=$(head -1 "$EAPP_HOME/version" 2>/dev/null)
@@ -570,8 +570,12 @@ repair_pages
 # Keep the form page fix wired into eApp (see form-fix.sh). eApp's update can undo it.
 if [ -f "\$EAPP_HOME/form-fix.sh" ]; then . "\$EAPP_HOME/form-fix.sh"; else apply_form_fix() { :; }; fi
 apply_form_fix
-# eApp's self-update replaces form pages after sign-in. Keep checking for the first 40 minutes.
-( for i in \$(seq 1 40); do sleep 60; repair_pages; apply_form_fix; done ) >/dev/null 2>&1 &
+# eApp's self-update replaces form pages after sign-in. Keep repairing them for the first 40 minutes.
+( for i in \$(seq 1 40); do sleep 60; repair_pages; done ) >/dev/null 2>&1 &
+# eApp's self-update also replaces EappMain.exe.config and starts eApp seconds later: watch the whole
+# session (every 2 s), and warn if eApp's main program starts without the add-in (form-fix.sh).
+if type form_fix_watch >/dev/null 2>&1; then ( form_fix_watch ) >/dev/null 2>&1 &
+else ( for i in \$(seq 1 40); do sleep 60; apply_form_fix; done ) >/dev/null 2>&1 & fi
 # Tell the user when a newer eApp for Mac is out (once a day, in the background).
 [ -f "\$EAPP_HOME/update-check.sh" ] && ( . "\$EAPP_HOME/update-check.sh"; update_check ) >/dev/null 2>&1 &
 exec "\$CXE/bin/wine" 'C:\\Program Files (x86)\\AIL\\eApp\\eAPP.exe'
